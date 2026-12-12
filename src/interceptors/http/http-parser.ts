@@ -151,8 +151,18 @@ export class HttpResponseParser extends HttpParser<2> {
         const isTunnelEstablished =
           options.method === 'CONNECT' && status >= 200 && status < 300
 
+        /**
+         * @note A response to a "HEAD" request never has a body, no matter
+         * what the response headers say. llhttp still parses it as one when
+         * it doesn't know the request method, consuming the bytes of the next
+         * response on a kept-alive connection.
+         */
+        const isHeadResponse = options.method === 'HEAD'
+
         const response = new FetchResponse(
-          FetchResponse.isResponseWithBody(status) && !isTunnelEstablished
+          FetchResponse.isResponseWithBody(status) &&
+            !isTunnelEstablished &&
+            !isHeadResponse
             ? (Readable.toWeb(
                 (this.#responseBodyStream = new Readable({ read() {} }))
               ) as any)
@@ -168,6 +178,11 @@ export class HttpResponseParser extends HttpParser<2> {
 
         if (isTunnelEstablished) {
           return 2
+        }
+
+        if (isHeadResponse) {
+          // Skip the body: a "HEAD" response is headers-only.
+          return 1
         }
       },
       onBody: (chunk) => {
