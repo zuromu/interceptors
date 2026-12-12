@@ -147,7 +147,7 @@ it('emits the "session" event for a bypassed connection', async () => {
   socket.destroy()
 })
 
-it('emits the "session" event for a mocked connection', async () => {
+it('does not emit the "session" event for a mocked connection', async () => {
   interceptor.on('connection', ({ controller }) => {
     controller.claim()
   })
@@ -155,13 +155,10 @@ it('emits the "session" event for a mocked connection', async () => {
   const socket = tls.connect(443, 'any.host.com')
 
   const events: Array<string> = []
-  const socketStatesOnSession: Array<Record<string, unknown>> = []
+  const socketStatesOnSecureConnect: Array<Record<string, unknown>> = []
   socket.on('secureConnect', () => {
     events.push('secureConnect')
-  })
-  const sessionListener = vi.fn<(session: Buffer) => void>(() => {
-    events.push('session')
-    socketStatesOnSession.push({
+    socketStatesOnSecureConnect.push({
       pending: socket.pending,
       connecting: socket.connecting,
       authorized: socket.authorized,
@@ -169,36 +166,29 @@ it('emits the "session" event for a mocked connection', async () => {
       destroyed: socket.destroyed,
     })
   })
+  const sessionListener = vi.fn<(session: Buffer) => void>(() => {
+    events.push('session')
+  })
   socket.on('session', sessionListener)
 
-  // A Node.js TLS server issues two TLS 1.3 session tickets by default,
-  // each emitting a separate "session" event on the client.
-  await expect.poll(() => sessionListener.mock.calls.length).toBe(2)
+  await new Promise<void>((resolve) => socket.once('secureConnect', resolve))
   await new Promise((resolve) => {
     setTimeout(resolve, 200)
   })
-  expect.soft(sessionListener).toHaveBeenCalledTimes(2)
 
-  // In TLS 1.3, session tickets arrive only after the handshake is done.
-  expect.soft(events).toEqual(['secureConnect', 'session', 'session'])
-
-  for (const [sessionData] of sessionListener.mock.calls) {
-    expect.soft(sessionData).toBeInstanceOf(Buffer)
-    expect.soft(sessionData.byteLength).toBeGreaterThan(0)
-  }
-
-  expect(socketStatesOnSession).toEqual([
+  /**
+   * @note A mocked handshake has no real TLS session to resume. Emitting
+   * one makes clients cache invalid bytes and hand them back to
+   * "tls.connect()", which cannot deserialize them
+   * (https://github.com/mswjs/interceptors/issues/892).
+   */
+  expect(sessionListener).not.toHaveBeenCalled()
+  expect(events).toEqual(['secureConnect'])
+  expect(socketStatesOnSecureConnect).toEqual([
     {
       pending: false,
       connecting: false,
       // Mocked connections are never authorized (no real peer certificate).
-      authorized: false,
-      readyState: 'open',
-      destroyed: false,
-    },
-    {
-      pending: false,
-      connecting: false,
       authorized: false,
       readyState: 'open',
       destroyed: false,
@@ -398,8 +388,9 @@ it('notifies persistent "connect" and "secureConnect" listeners once when claimi
   const closeListener = vi.fn()
   socket.on('close', closeListener)
 
-  // The mocked handshake completes with its session tickets.
-  await expect.poll(() => sessionListener.mock.calls.length).toBe(2)
+  // The mocked handshake completes without emulated session tickets.
+  await new Promise<void>((resolve) => socket.once('secureConnect', resolve))
+  expect(sessionListener).not.toHaveBeenCalled()
   socket.write('second')
   socket.destroy()
 

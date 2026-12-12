@@ -1869,11 +1869,10 @@ export class TlsSocketController extends TcpSocketController {
       }
 
       /**
-       * @note A TLS 1.3 server issues two session tickets by default,
-       * each emitting a separate "session" event on the client.
+       * @note No "session" event is emitted: a mocked handshake has no real
+       * TLS session. Clients would cache the emulated bytes and hand them
+       * back to "tls.connect()", which cannot deserialize them.
        */
-      handle.onnewsession(1, Buffer.from('mocked session'))
-      handle.onnewsession(2, Buffer.from('mocked session'))
     }
 
     super.claim()
