@@ -31,6 +31,42 @@ function createRequestHandling(signal: AbortSignal) {
   }
 }
 
+it('settles the request abort promise once the request is handled', async () => {
+  const withResolvers = Promise.withResolvers.bind(Promise)
+  let requestAbortPromise: Promise<void> | undefined
+
+  const withResolversSpy = vi
+    .spyOn(Promise, 'withResolvers')
+    .mockImplementation((() => {
+      const resolvers = withResolvers<void>()
+      requestAbortPromise = resolvers.promise
+      return resolvers
+    }) as typeof Promise.withResolvers)
+
+  try {
+    const abortController = new AbortController()
+    const { emitter, handle } = createRequestHandling(abortController.signal)
+
+    emitter.on('request', ({ controller }) => {
+      controller.respondWith(new Response('hello world'))
+    })
+
+    await expect(handle()).resolves.toBeUndefined()
+    expect(requestAbortPromise).toBeDefined()
+
+    const isSettled = await Promise.race([
+      requestAbortPromise!.then(
+        () => true,
+        () => true
+      ),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 10)),
+    ])
+    expect(isSettled).toBe(true)
+  } finally {
+    withResolversSpy.mockRestore()
+  }
+})
+
 it('errors the request when aborted while the request is pending', async () => {
   const abortController = new AbortController()
   const { source, emitter, handle } = createRequestHandling(

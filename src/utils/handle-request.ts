@@ -89,6 +89,14 @@ export async function handleRequest(
     return false
   }
 
+  /**
+   * @note `signal` is not always defined in React Native.
+   */
+  if (options.request.signal?.aborted) {
+    await options.controller.errorWith(options.request.signal.reason)
+    return
+  }
+
   const requestAbortPromise = Promise.withResolvers<void>()
   let requestAbortReason: unknown
   let isRequestAborted = false
@@ -98,17 +106,7 @@ export async function handleRequest(
     requestAbortPromise.reject(requestAbortReason)
   }
 
-  /**
-   * @note `signal` is not always defined in React Native.
-   */
-  if (options.request.signal) {
-    if (options.request.signal.aborted) {
-      await options.controller.errorWith(options.request.signal.reason)
-      return
-    }
-
-    options.request.signal.addEventListener('abort', onAbort, { once: true })
-  }
+  options.request.signal?.addEventListener('abort', onAbort, { once: true })
 
   const [resultError] = await until(async () => {
     // Emit the "request" event and wait until all the listeners
@@ -143,6 +141,12 @@ export async function handleRequest(
   })
 
   options.request.signal?.removeEventListener('abort', onAbort)
+
+  /**
+   * @note The abort promise is only settled by the abort listener.
+   * Settle it here so it does not stay pending after the request is handled.
+   */
+  requestAbortPromise.resolve()
 
   // Handle the request being aborted while waiting for the request listeners.
   if (isRequestAborted) {
